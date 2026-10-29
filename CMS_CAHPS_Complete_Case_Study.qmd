@@ -1,0 +1,261 @@
+---
+title: "CMS CAHPS Patient Experience Case Study"
+subtitle: "Doctors and Clinicians Quality Payment Program Public Reporting Analysis"
+author: "Gregory Murdoch"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    theme: cosmo
+execute:
+  warning: false
+  message: false
+---
+
+# Executive Summary
+
+This case study analyzes CAHPS patient experience measures reported through CMS public reporting data. The analysis focuses on benchmarking healthcare organizations, identifying top performers, evaluating patient experience measures, and highlighting improvement opportunities.
+
+# Business Understanding
+
+## Objectives
+
+* Compare facilities across patient experience measures.
+* Benchmark organizations against national averages.
+* Identify top-performing facilities.
+* Evaluate performance variation across CAHPS measures.
+* Create decision-support visualizations.
+
+# Setup
+
+```{r}
+library(tidyverse)
+library(janitor)
+library(plotly)
+library(DT)
+library(knitr)
+library(scales)
+library(naniar)
+```
+
+# Data Import
+
+```{r}
+cms_patient_care <- read_csv(
+  "grp_public_reporting_cahps (1).csv"
+) |>
+  clean_names()
+```
+
+# Data Understanding
+
+```{r}
+glimpse(cms_patient_care)
+```
+
+```{r}
+summary(cms_patient_care)
+```
+
+## Dataset Dimensions
+
+```{r}
+dim(cms_patient_care)
+```
+
+# Data Quality Assessment
+
+## Missing Values
+
+```{r}
+miss_var_summary(cms_patient_care)
+```
+
+## Missing Value Visualization
+
+```{r}
+gg_miss_var(cms_patient_care)
+```
+
+# Exploratory Data Analysis
+
+## Distribution of Performance Rates
+
+```{r}
+ggplot(
+  cms_patient_care,
+  aes(prf_rate)
+) +
+  geom_histogram(
+    bins = 25,
+    fill = "steelblue"
+  )
+```
+
+## Distribution of Patient Counts
+
+```{r}
+ggplot(
+  cms_patient_care,
+  aes(patient_count)
+) +
+  geom_histogram(
+    bins = 25,
+    fill = "darkgreen"
+  )
+```
+
+# Measure Benchmarking
+
+```{r}
+measure_benchmark <- cms_patient_care |>
+  filter(!is.na(prf_rate)) |>
+  group_by(measure_title) |>
+  summarise(
+    average_score = mean(prf_rate),
+    median_score = median(prf_rate),
+    facilities = n(),
+    .groups = "drop"
+  ) |>
+  arrange(desc(average_score))
+
+measure_benchmark
+```
+
+## Benchmark Visualization
+
+```{r}
+ggplot(
+ measure_benchmark,
+ aes(reorder(measure_title, average_score), average_score)
+) +
+ geom_col(fill='steelblue') +
+ coord_flip()
+```
+
+# Facility Benchmarking
+
+```{r}
+facility_scores <- cms_patient_care |>
+ filter(!is.na(prf_rate)) |>
+ group_by(facility_name) |>
+ summarise(
+   weighted_score = weighted.mean(
+     prf_rate,
+     patient_count,
+     na.rm=TRUE
+   ),
+   total_patients = sum(patient_count, na.rm=TRUE),
+   measures_reported=n(),
+   .groups='drop'
+ ) |>
+ arrange(desc(weighted_score))
+```
+
+## Top Facilities
+
+```{r}
+head(facility_scores,20)
+```
+
+## Bottom Facilities
+
+```{r}
+tail(facility_scores,20)
+```
+
+# Gap Analysis
+
+```{r}
+national_average <- mean(
+ cms_patient_care$prf_rate,
+ na.rm=TRUE
+)
+
+gap_analysis <- facility_scores |>
+ mutate(
+   benchmark_gap = weighted_score - national_average
+ )
+```
+
+```{r}
+ggplot(
+ gap_analysis,
+ aes(reorder(facility_name, benchmark_gap), benchmark_gap)
+) +
+ geom_col(fill='darkorange') +
+ coord_flip()
+```
+
+# Interactive Dashboard Elements
+
+## Interactive Measure Benchmarking
+
+```{r}
+p <- ggplot(
+ measure_benchmark,
+ aes(
+   reorder(measure_title, average_score),
+   average_score
+ )
+)+
+ geom_col(fill='steelblue') +
+ coord_flip()
+
+plotly::ggplotly(p)
+```
+
+## Interactive Facility Table
+
+```{r}
+DT::datatable(
+ facility_scores,
+ extensions='Buttons',
+ options=list(
+   dom='Bfrtip',
+   buttons=c('copy','csv','excel'),
+   pageLength=15
+ )
+)
+```
+
+## Interactive Scatterplot
+
+```{r}
+p2 <- ggplot(
+ cms_patient_care,
+ aes(
+   patient_count,
+   prf_rate,
+   color=measure_title,
+   text=facility_name
+ )
+)+geom_point(size=3)
+
+plotly::ggplotly(p2)
+```
+
+# Findings
+
+1. Patient experience scores vary substantially by measure.
+2. Several organizations consistently outperform peers.
+3. Weighted benchmarking provides a fair comparison by accounting for patient volume.
+4. Benchmark gaps identify facilities with the greatest opportunities for improvement.
+
+# Recommendations
+
+* Share best practices from top-performing facilities.
+* Focus improvement efforts on lower-performing measures.
+* Monitor patient experience trends annually.
+* Integrate benchmarking into quality improvement programs.
+
+# Limitations
+
+* Public reporting datasets may contain suppressed values.
+* Cross-sectional analysis cannot determine causality.
+* Missing values affect measure availability.
+
+# Conclusion
+
+This analysis demonstrates how CMS patient experience reporting data can support benchmarking, performance monitoring, and healthcare quality improvement initiatives.
