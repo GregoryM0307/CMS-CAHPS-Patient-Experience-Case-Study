@@ -4,17 +4,20 @@ subtitle: "Doctors and Clinicians Quality Payment Program Public Reporting Analy
 author: "Gregory Murdoch"
 format:
   html:
+    # REVIEW [GOOD]: Great executive-friendly HTML defaults (toc, code-fold, cosmo theme).
     toc: true
     toc-depth: 3
     code-fold: true
     theme: cosmo
 execute:
+  # REVIEW [CODE QUALITY]: Global warning/message suppression masks real bugs (read_csv parsing issues, NA drops, unknown aesthetics). Scope suppression to setup chunk only.
   warning: false
   message: false
 ---
 
 # Executive Summary
 
+<!-- REVIEW [COMPLETENESS]: Executive Summary is generic placeholder text. Add concrete empirical results (facility count, measure count, national benchmark, top/bottom range) using inline R expressions. -->
 This case study analyzes CAHPS patient experience measures reported through CMS public reporting data. The analysis focuses on benchmarking healthcare organizations, identifying top performers, evaluating patient experience measures, and highlighting improvement opportunities.
 
 # Business Understanding
@@ -30,10 +33,12 @@ This case study analyzes CAHPS patient experience measures reported through CMS 
 # Setup
 
 ```{r}
+# REVIEW [CODE QUALITY]: Add chunk labels (e.g., #| label: setup) across all chunks for debugging and caching.
 library(tidyverse)
 library(janitor)
 library(plotly)
 library(DT)
+# REVIEW [COMPLETENESS]: knitr and scales are loaded but never used; use knitr::kable() for static tables and scales::comma()/percent() for axes, or remove unused imports.
 library(knitr)
 library(scales)
 library(naniar)
@@ -42,9 +47,11 @@ library(naniar)
 # Data Import
 
 ```{r}
+# REVIEW [COMPLETENESS/BUG]: Hardcoded local duplicate-download filename "(1)" is missing from the repo. Use a clean relative path (e.g., "data/grp_public_reporting_cahps.csv"), document the CMS QPP release/URL in README.md, and pass na = c("", "NA", "N/A", "Not Available", "*") so suppressed strings don't coerce numeric columns to character.
 cms_patient_care <- read_csv(
   "grp_public_reporting_cahps (1).csv"
 ) |>
+  # REVIEW [GOOD]: Nice use of native pipe |> and janitor::clean_names() for consistent snake_case column names.
   clean_names()
 ```
 
@@ -66,6 +73,7 @@ dim(cms_patient_care)
 
 # Data Quality Assessment
 
+<!-- REVIEW [GOOD]: Proactive missing-value audit with naniar before benchmarking. Consider also summarizing CMS footnote/suppression columns (e.g., fn/footnote) here. -->
 ## Missing Values
 
 ```{r}
@@ -83,6 +91,7 @@ gg_miss_var(cms_patient_care)
 ## Distribution of Performance Rates
 
 ```{r}
+# REVIEW [VIZ]: All plots lack labs(title, subtitle, x, y, caption) and a clean theme (e.g., theme_minimal()).
 ggplot(
   cms_patient_care,
   aes(prf_rate)
@@ -96,6 +105,7 @@ ggplot(
 ## Distribution of Patient Counts
 
 ```{r}
+# REVIEW [VIZ]: Patient counts are typically right-skewed; consider scale_x_log10(labels = scales::comma) and proper labs() + theme_minimal().
 ggplot(
   cms_patient_care,
   aes(patient_count)
@@ -109,6 +119,7 @@ ggplot(
 # Measure Benchmarking
 
 ```{r}
+# REVIEW [COMPLETENESS]: Stated objective (line 27) is to evaluate performance variation across measures, but no dispersion metrics (sd, IQR, min, max) or measure-level boxplot/violin plot are computed. Consider also adding a patient-weighted mean per measure.
 measure_benchmark <- cms_patient_care |>
   filter(!is.na(prf_rate)) |>
   group_by(measure_title) |>
@@ -120,12 +131,14 @@ measure_benchmark <- cms_patient_care |>
   ) |>
   arrange(desc(average_score))
 
+# REVIEW [VIZ]: Prints a raw console tibble; format with knitr::kable(digits = 1) or gt.
 measure_benchmark
 ```
 
 ## Benchmark Visualization
 
 ```{r}
+# REVIEW [VIZ/STYLE]: Add labs(), theme_minimal(), and stringr::str_wrap(measure_title, 40) so long CAHPS titles don't squeeze the chart and "reorder(...)" isn't printed as the axis label. Also note indentation shifts from 2 spaces to 1 space and quotes switch to single quotes from here onward.
 ggplot(
  measure_benchmark,
  aes(reorder(measure_title, average_score), average_score)
@@ -137,8 +150,11 @@ ggplot(
 # Facility Benchmarking
 
 ```{r}
+# REVIEW [GOOD]: Right domain instinct to weight facility scores by patient_count.
+# REVIEW [BUG]: Base R weighted.mean(x, w, na.rm = TRUE) only drops NAs in x, NOT in w! Filter !is.na(patient_count) & patient_count > 0 or facilities with missing/zero weights will silently become NA/NaN.
 facility_scores <- cms_patient_care |>
  filter(!is.na(prf_rate)) |>
+ # REVIEW [FLAW]: Group by unique org_pac_id + org name (not facility_name alone) to avoid merging unrelated clinics with identical names; also verify column name (CMS QPP files often use org_nm).
  group_by(facility_name) |>
  summarise(
    weighted_score = weighted.mean(
@@ -146,7 +162,9 @@ facility_scores <- cms_patient_care |>
      patient_count,
      na.rm=TRUE
    ),
+   # REVIEW [FLAW]: Summing patient_count across measures double-counts the same surveyed patients (up to measures_reported x). Use max(patient_count) or median(patient_count) per measure instead.
    total_patients = sum(patient_count, na.rm=TRUE),
+   # REVIEW [FLAW]: Enforce a minimum measures_reported and patient_count threshold before ranking Top/Bottom 20 to avoid small-sample noise.
    measures_reported=n(),
    .groups='drop'
  ) |>
@@ -156,18 +174,21 @@ facility_scores <- cms_patient_care |>
 ## Top Facilities
 
 ```{r}
+# REVIEW [VIZ]: Format output with knitr::kable(digits = 1) instead of raw tibble output.
 head(facility_scores,20)
 ```
 
 ## Bottom Facilities
 
 ```{r}
+# REVIEW [BUG]: Because arrange(desc(weighted_score)) puts NAs at the bottom, tail() will return NA rows if any facility has missing patient_count! Use slice_min(weighted_score, n = 20, with_ties = FALSE) after filtering valid weights.
 tail(facility_scores,20)
 ```
 
 # Gap Analysis
 
 ```{r}
+# REVIEW [FLAW]: Apples-to-oranges comparison — compares patient-weighted facility scores against an unweighted pooled row-level national_average across heterogeneous measures (measure-mix confounding). Compute weighted national averages within each measure first, then aggregate measure-level gaps per facility.
 national_average <- mean(
  cms_patient_care$prf_rate,
  na.rm=TRUE
@@ -180,6 +201,7 @@ gap_analysis <- facility_scores |>
 ```
 
 ```{r}
+# REVIEW [VIZ]: Plotting every facility in gap_analysis on one horizontal bar chart will be completely unreadable (hundreds/thousands of bars). Filter to top 15 & bottom 15 (diverging bar chart colored by +/- gap) and add a separate histogram of all gaps.
 ggplot(
  gap_analysis,
  aes(reorder(facility_name, benchmark_gap), benchmark_gap)
@@ -193,6 +215,7 @@ ggplot(
 ## Interactive Measure Benchmarking
 
 ```{r}
+# REVIEW [VIZ]: Exact duplicate of the static Benchmark Visualization above. Remove duplication or differentiate with rich custom tooltips.
 p <- ggplot(
  measure_benchmark,
  aes(
@@ -209,6 +232,8 @@ plotly::ggplotly(p)
 ## Interactive Facility Table
 
 ```{r}
+# REVIEW [GOOD]: Exportable DT::datatable (copy/csv/excel) is great for decision support.
+# REVIEW [VIZ]: Round weighted_score with DT::formatRound("weighted_score", 1) and pass human-readable colnames instead of raw snake_case.
 DT::datatable(
  facility_scores,
  extensions='Buttons',
@@ -223,6 +248,7 @@ DT::datatable(
 ## Interactive Scatterplot
 
 ```{r}
+# REVIEW [VIZ]: Add alpha (e.g., 0.5) and scale_x_log10(labels = scales::comma) to prevent severe overplotting on skewed patient_count. Pass tooltip = "text" to ggplotly() with a formatted hover string (note: aes(text = ...) triggers an unknown-aesthetic warning in ggplot2).
 p2 <- ggplot(
  cms_patient_care,
  aes(
@@ -238,6 +264,7 @@ plotly::ggplotly(p2)
 
 # Findings
 
+<!-- REVIEW [COMPLETENESS]: Findings and Recommendations below are generic templates with no actual numbers, measure names, or facility examples from the data. Back each point with empirical results once rendered. -->
 1. Patient experience scores vary substantially by measure.
 2. Several organizations consistently outperform peers.
 3. Weighted benchmarking provides a fair comparison by accounting for patient volume.
@@ -252,6 +279,7 @@ plotly::ggplotly(p2)
 
 # Limitations
 
+<!-- REVIEW [GOOD]: Solid, honest callout of suppression, cross-sectional causality limits, and missingness. -->
 * Public reporting datasets may contain suppressed values.
 * Cross-sectional analysis cannot determine causality.
 * Missing values affect measure availability.
